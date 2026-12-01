@@ -1,0 +1,4265 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Anker API",
+    "version": "1.0.0",
+    "description": "Dokumentasi REST API **Anker** untuk aplikasi customer (mobile). Semua endpoint berada di bawah prefix `/api`.\n\n## Autentikasi\nAPI menggunakan **Laravel Sanctum** (Bearer token).\n1. Login lewat `POST /auth/login` (atau `POST /auth/verify-otp` setelah registrasi).\n2. Salin nilai `token` dari respons.\n3. Klik tombol **Authorize** di kanan atas, tempel token (tanpa kata `Bearer`), lalu **Authorize**.\n\nEndpoint bertanda gembok 🔒 wajib memakai token.\n\n## Alur akun\n| Alur | Urutan endpoint |\n| --- | --- |\n| Registrasi | `POST /auth/register` → OTP dikirim ke email → `POST /auth/verify-otp` (mengembalikan token) |\n| Kirim ulang OTP registrasi | `POST /auth/resend-otp` (jeda 60 detik) |\n| Lupa password | `POST /auth/resend-otp/forgot-password` → `POST /auth/check-otp/forgot-password` → `POST /auth/reset-password` |\n\nKode OTP berisi 6 digit dan berlaku **10 menit**.\n\n## Format respons\nSebagian besar endpoint memakai envelope standar:\n```json\n{\n  \"status\": \"Success\",\n  \"message\": \"Data has successfully retrieved\",\n  \"data\": {}\n}\n```\nEndpoint `/auth/*` memakai format `{ \"success\": true, \"message\": \"...\" }`.\n\n| HTTP | Arti |\n| --- | --- |\n| `200` / `201` | Berhasil |\n| `400` | Validasi gagal (envelope, pesan error digabung dengan koma) atau aturan bisnis ditolak |\n| `401` | Token tidak ada / tidak valid |\n| `404` | Data tidak ditemukan |\n| `422` | Validasi gagal pada endpoint `/auth/*` (berisi objek `errors`) |\n| `429` | Terlalu sering meminta OTP |\n\n## Status transaksi\n| Kode | Status |\n| --- | --- |\n| `0` | Belum Dibayar |\n| `1` | Menunggu Konfirmasi |\n| `2` | Pesanan Diproses |\n| `3` | Pesanan Dikirim |\n| `4` | Pesanan Selesai |\n| `5` | Dibatalkan |\n\n> Selalu kirim header `Accept: application/json` agar error validasi dikembalikan dalam bentuk JSON."
+  },
+  "servers": [
+    {
+      "url": "/api",
+      "description": "Server saat ini"
+    },
+    {
+      "url": "http://127.0.0.1:8000/api",
+      "description": "Lokal (php artisan serve)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "Registrasi, verifikasi OTP, login, lupa password, dan manajemen akun"
+    },
+    {
+      "name": "Profil",
+      "description": "Data profil pengguna yang sedang login"
+    },
+    {
+      "name": "Aplikasi",
+      "description": "Informasi versi aplikasi mobile"
+    },
+    {
+      "name": "Kategori",
+      "description": "Kategori produk"
+    },
+    {
+      "name": "Brand",
+      "description": "Brand / merek produk"
+    },
+    {
+      "name": "Produk",
+      "description": "Katalog produk beserta varian"
+    },
+    {
+      "name": "Varian",
+      "description": "Varian (SKU) dari sebuah produk"
+    },
+    {
+      "name": "Banner",
+      "description": "Banner promosi di halaman utama"
+    },
+    {
+      "name": "Promo",
+      "description": "Promo barang gratis (beli X gratis Y)"
+    },
+    {
+      "name": "Syarat & Ketentuan",
+      "description": "Konten syarat & ketentuan aplikasi"
+    },
+    {
+      "name": "Lokasi",
+      "description": "Data wilayah: provinsi, kota/kabupaten, dan kecamatan"
+    },
+    {
+      "name": "Keranjang",
+      "description": "Keranjang belanja pengguna"
+    },
+    {
+      "name": "Alamat",
+      "description": "Alamat pengiriman pengguna"
+    },
+    {
+      "name": "Transaksi",
+      "description": "Checkout, riwayat pesanan, dan pesan ulang"
+    },
+    {
+      "name": "Rekening",
+      "description": "Rekening tujuan pembayaran"
+    },
+    {
+      "name": "Seller",
+      "description": "Profil seller"
+    }
+  ],
+  "paths": {
+    "/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Registrasi akun baru",
+        "description": "Membuat akun baru dan mengirim kode OTP ke email. Jika email sudah terdaftar tetapi **belum** terverifikasi, nama & password akan diperbarui dan OTP baru dikirim ulang.",
+        "operationId": "authRegister",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Registrasi berhasil, OTP dikirim ke email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AuthMessage"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Registrasi berhasil. Kode OTP telah dikirim ke email."
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/User"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email sudah terdaftar dan terverifikasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": false,
+                  "message": "Email sudah terdaftar dan sudah terverifikasi."
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/AuthValidationError"
+          }
+        }
+      }
+    },
+    "/auth/verify-otp": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Verifikasi OTP registrasi",
+        "description": "Memverifikasi email menggunakan OTP. Jika berhasil, akun aktif dan langsung mendapatkan token login. Isi `device_token` (FCM) untuk menerima push notification.",
+        "operationId": "authVerifyOtp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOtpRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verifikasi berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyOtpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtpInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/UserNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/AuthValidationError"
+          }
+        }
+      }
+    },
+    "/auth/resend-otp": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Kirim ulang OTP registrasi",
+        "description": "Mengirim ulang OTP verifikasi ke email. Hanya untuk akun yang belum terverifikasi, dengan jeda **60 detik** antar permintaan.",
+        "operationId": "authResendOtp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OTP baru terkirim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": true,
+                  "message": "OTP baru telah dikirim ke email."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Akun sudah terverifikasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": false,
+                  "message": "Akun sudah terverifikasi."
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/UserNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/LaravelValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/MailError"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login",
+        "description": "Login menggunakan email & password. Akun harus sudah terverifikasi OTP. Isi `device_token` (FCM) untuk menerima push notification.",
+        "operationId": "authLogin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Email atau password salah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthValidationErrorBody"
+                },
+                "example": {
+                  "success": false,
+                  "message": "Email atau password salah",
+                  "errors": {
+                    "email": ["Email atau password salah"]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun belum terverifikasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": false,
+                  "message": "Akun belum terverifikasi. Silakan cek email untuk kode OTP atau minta kirim ulang."
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/LaravelValidationError"
+          }
+        }
+      }
+    },
+    "/auth/resend-otp/forgot-password": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Lupa password — kirim OTP",
+        "description": "Langkah 1 lupa password: mengirim OTP reset password ke email (jeda **60 detik** antar permintaan).",
+        "operationId": "authForgotPasswordSendOtp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OTP reset password terkirim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": true,
+                  "message": "OTP untuk reset password telah dikirim ke email."
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/UserNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/AuthValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/MailError"
+          }
+        }
+      }
+    },
+    "/auth/check-otp/forgot-password": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Lupa password — cek OTP",
+        "description": "Langkah 2 lupa password: memastikan OTP valid sebelum menampilkan form password baru. OTP **tidak** dihapus pada langkah ini.",
+        "operationId": "authForgotPasswordCheckOtp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckOtpRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OTP valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": true,
+                  "message": "OTP valid. Silakan lanjut ke halaman ganti password sebelum 2026-12-01 10:30:00"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtpInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/UserNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/AuthValidationError"
+          }
+        }
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Lupa password — atur password baru",
+        "description": "Langkah 3 lupa password: mengganti password menggunakan OTP. Akun yang belum terverifikasi otomatis ikut terverifikasi.",
+        "operationId": "authResetPassword",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password berhasil direset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Password berhasil direset. Silakan login menggunakan password baru."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtpInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/UserNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/AuthValidationError"
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Data user yang sedang login",
+        "description": "Mengembalikan data user beserta alamat utama (`main_address`). Respons **tidak** dibungkus envelope.",
+        "operationId": "authMe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Data user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserWithAddress"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Logout",
+        "description": "Menghapus token yang sedang dipakai. Kirim `device_token` agar perangkat ini berhenti menerima push notification.",
+        "operationId": "authLogout",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logout berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimpleMessage"
+                },
+                "example": {
+                  "message": "Logout berhasil"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "422": {
+            "$ref": "#/components/responses/LaravelValidationError"
+          }
+        }
+      }
+    },
+    "/auth/change-password": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Ganti password",
+        "description": "Mengganti password user yang sedang login. Password lama wajib benar.",
+        "operationId": "authChangePassword",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password berhasil diganti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully edited"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/User"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal / password lama salah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": "Error",
+                  "message": "Password saat ini tidak sesuai.",
+                  "data": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/auth/delete-account": {
+      "delete": {
+        "tags": ["Auth"],
+        "summary": "Hapus akun",
+        "description": "Menghapus akun user yang sedang login beserta semua tokennya. Ditolak jika masih ada pesanan aktif (status `0`–`3`).",
+        "operationId": "authDeleteAccount",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Akun berhasil dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Akun berhasil dihapus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Masih ada pesanan yang belum selesai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMessage"
+                },
+                "example": {
+                  "success": false,
+                  "message": "Tidak dapat menghapus akun karena terdapat pesanan yang belum selesai atau dibatalkan."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/user": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Data user (tanpa relasi)",
+        "description": "Versi ringkas dari `/auth/me` tanpa relasi alamat. Respons **tidak** dibungkus envelope.",
+        "operationId": "getUser",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Data user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/profile": {
+      "post": {
+        "tags": ["Profil"],
+        "summary": "Perbarui profil",
+        "description": "Memperbarui profil user yang sedang login. Gunakan `multipart/form-data` bila mengunggah foto profil (`img`, maks. 2 MB).",
+        "operationId": "updateProfile",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profil berhasil diperbarui",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully edited"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/User"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/ps": {
+      "get": {
+        "tags": ["Aplikasi"],
+        "summary": "Info versi aplikasi",
+        "description": "Dipakai aplikasi mobile untuk mengecek versi terbaru dan apakah wajib update.",
+        "operationId": "getAppVersion",
+        "responses": {
+          "200": {
+            "description": "Info versi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AppVersion"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/categories": {
+      "get": {
+        "tags": ["Kategori"],
+        "summary": "Daftar kategori",
+        "description": "Semua kategori (tanpa pagination), urut dari yang terbaru.",
+        "operationId": "listCategories",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/ActiveStatus"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar kategori",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Category"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/brands": {
+      "get": {
+        "tags": ["Brand"],
+        "summary": "Daftar brand",
+        "description": "Semua brand (tanpa pagination), urut dari yang terbaru.",
+        "operationId": "listBrands",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/ActiveStatus"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar brand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Brand"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products": {
+      "get": {
+        "tags": ["Produk"],
+        "summary": "Daftar produk",
+        "description": "Daftar produk yang memiliki minimal satu varian, **10 data per halaman**. Setiap produk dilengkapi harga termurah (`price`), jumlah varian, total stok, dan total terjual.",
+        "operationId": "listProducts",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nama atau kode produk",
+            "schema": {
+              "type": "string"
+            },
+            "example": "kabel"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter status produk (`1` aktif, `0` nonaktif)",
+            "schema": {
+              "type": "string",
+              "enum": ["0", "1"]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter **nama** kategori. Satu nilai = pencarian sebagian (LIKE). Kirim `category[]` berulang untuk mencocokkan beberapa nama persis.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Charger"
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Filter **nama** brand. Satu nilai = pencarian sebagian (LIKE). Kirim `brand[]` berulang untuk mencocokkan beberapa nama persis.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Anker"
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "description": "Urutan data. Default: terakhir diperbarui.",
+            "schema": {
+              "type": "string",
+              "enum": ["best_seller", "lowest_price", "highest_price"]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar produk (paginated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ProductPage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products/{uuid}": {
+      "get": {
+        "tags": ["Produk"],
+        "summary": "Detail produk",
+        "description": "Detail produk beserta brand, kategori, dan semua varian.",
+        "operationId": "getProduct",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "UUID produk",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail produk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ProductDetail"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/variants": {
+      "get": {
+        "tags": ["Varian"],
+        "summary": "Daftar varian sebuah produk",
+        "description": "Semua varian milik produk tertentu, urut dari yang terbaru.",
+        "operationId": "listVariants",
+        "parameters": [
+          {
+            "name": "product_uuid",
+            "in": "query",
+            "required": true,
+            "description": "UUID produk",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar varian",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Variant"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/banners": {
+      "get": {
+        "tags": ["Banner"],
+        "summary": "Daftar banner",
+        "description": "Semua banner, urut dari yang terbaru.",
+        "operationId": "listBanners",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan path/nama file gambar",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar banner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Banner"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/promos": {
+      "get": {
+        "tags": ["Promo"],
+        "summary": "Daftar promo aktif",
+        "description": "Promo yang sedang berjalan: `is_active = true`, kuota masih tersisa, dan tanggal sekarang berada di antara `start_at`–`end_at` (jika diisi).",
+        "operationId": "listPromos",
+        "responses": {
+          "200": {
+            "description": "Daftar promo aktif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Promo"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/promos/check": {
+      "post": {
+        "tags": ["Promo"],
+        "summary": "Cek barang gratis",
+        "description": "Menghitung barang gratis yang didapat dari daftar item yang akan dibeli (misalnya untuk ditampilkan di halaman checkout). Berlaku kelipatan dan dibulatkan ke bawah, dibatasi sisa kuota promo dan stok barang gratis. Kuota **tidak** dipakai pada endpoint ini.",
+        "operationId": "checkPromo",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Daftar barang gratis (kosong jika tidak ada promo yang berlaku)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/FreeCartItem"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/terms": {
+      "get": {
+        "tags": ["Syarat & Ketentuan"],
+        "summary": "Syarat & ketentuan",
+        "description": "Konten syarat & ketentuan (HTML). `data` bernilai `null` jika belum diisi admin.",
+        "operationId": "getTerms",
+        "responses": {
+          "200": {
+            "description": "Konten syarat & ketentuan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Term"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/provinces": {
+      "get": {
+        "tags": ["Lokasi"],
+        "summary": "Daftar provinsi",
+        "description": "Semua provinsi, urut berdasarkan nama.",
+        "operationId": "listProvinces",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nama provinsi",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Jawa"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar provinsi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Province"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cities": {
+      "get": {
+        "tags": ["Lokasi"],
+        "summary": "Daftar kota/kabupaten",
+        "description": "Daftar kota/kabupaten, bisa difilter per provinsi. Urut berdasarkan nama.",
+        "operationId": "listCities",
+        "parameters": [
+          {
+            "name": "province_id",
+            "in": "query",
+            "description": "ID provinsi",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 35
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nama kota/kabupaten",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar kota/kabupaten",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/City"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/districts": {
+      "get": {
+        "tags": ["Lokasi"],
+        "summary": "Daftar kecamatan",
+        "description": "Daftar kecamatan, bisa difilter per kota/kabupaten. Urut berdasarkan nama.",
+        "operationId": "listDistricts",
+        "parameters": [
+          {
+            "name": "city_id",
+            "in": "query",
+            "description": "ID kota/kabupaten",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 3578
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nama kecamatan",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar kecamatan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/District"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/carts": {
+      "get": {
+        "tags": ["Keranjang"],
+        "summary": "Isi keranjang",
+        "description": "Daftar item di keranjang user. Barang gratis dari promo ikut ditampilkan dengan `is_free = true` dan harga `0`.",
+        "operationId": "listCart",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi keranjang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/CartItem"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Keranjang"],
+        "summary": "Tambah / ubah item keranjang",
+        "description": "- **Tambah**: kirim tanpa `uuid`. Jika varian sudah ada di keranjang, jumlahnya ditambahkan.\n- **Ubah**: kirim `uuid` (= `itemcart_uuid`) untuk mengganti jumlah atau varian item. Jika varian baru sudah ada di keranjang, kedua item digabung.\n\nJumlah total tidak boleh melebihi stok varian.",
+        "operationId": "saveCartItem",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CartItemRequest"
+              },
+              "examples": {
+                "tambah": {
+                  "summary": "Tambah ke keranjang",
+                  "value": {
+                    "variant_uuid": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                    "quantity": 2
+                  }
+                },
+                "ubah": {
+                  "summary": "Ubah jumlah item",
+                  "value": {
+                    "uuid": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e",
+                    "variant_uuid": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                    "quantity": 5
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Item tersimpan (`Data has successfully created` / `Data has successfully edited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully created"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/CartItemRecord"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal / stok tidak mencukupi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": "Error",
+                  "message": "Jumlah di keranjang tidak dapat melebihi stok yang tersedia (10).",
+                  "data": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/carts/{uuid}": {
+      "delete": {
+        "tags": ["Keranjang"],
+        "summary": "Hapus item keranjang",
+        "operationId": "deleteCartItem",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "`itemcart_uuid` dari `GET /carts`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Item dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully deleted"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/CartItemRecord"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/addresses": {
+      "get": {
+        "tags": ["Alamat"],
+        "summary": "Daftar alamat",
+        "description": "Semua alamat milik user. Alamat utama (`is_main`) selalu di urutan pertama.",
+        "operationId": "listAddresses",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nama penerima, no. HP, alamat, kode pos, catatan, atau nama wilayah",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar alamat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AddressWithRegion"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Alamat"],
+        "summary": "Tambah / ubah alamat",
+        "description": "- **Tambah**: kirim tanpa `uuid`. Alamat pertama otomatis menjadi alamat utama.\n- **Ubah**: kirim `uuid` alamat yang akan diubah.\n\nMengirim `is_main = true` akan menjadikan alamat lain bukan alamat utama.",
+        "operationId": "saveAddress",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alamat tersimpan (`Data has successfully created` / `Data has successfully edited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully created"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/Address"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/addresses/{uuid}": {
+      "delete": {
+        "tags": ["Alamat"],
+        "summary": "Hapus alamat",
+        "description": "Jika yang dihapus adalah alamat utama, alamat lain otomatis dijadikan alamat utama.",
+        "operationId": "deleteAddress",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "UUID alamat",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alamat dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully deleted"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/Address"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/transactions": {
+      "get": {
+        "tags": ["Transaksi"],
+        "summary": "Riwayat transaksi",
+        "description": "Transaksi milik user, urut dari yang terbaru, **10 data per halaman**.",
+        "operationId": "listTransactions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan UUID, kode transaksi, catatan, nominal, atau status",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ANKER-"
+          },
+          {
+            "$ref": "#/components/parameters/TransactionStatus"
+          },
+          {
+            "$ref": "#/components/parameters/StartDate"
+          },
+          {
+            "$ref": "#/components/parameters/EndDate"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar transaksi (paginated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/TransactionPage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Transaksi"],
+        "summary": "Checkout / perbarui transaksi",
+        "description": "Satu endpoint untuk dua kebutuhan:\n\n**1. Checkout (tanpa `uuid`)** — kirim `application/json` berisi `items`, `address_uuid`, dan `bill_uuid`.\n- Harga diambil dari server, bukan dari client.\n- Item yang di-checkout otomatis dihapus dari keranjang.\n- Barang gratis promo dihitung ulang dan kuotanya langsung dipakai; item `is_free` yang dikirim client diabaikan.\n- Kode transaksi dibuat otomatis dengan format `ANKER-XXXXXXXXXX`.\n\n**2. Perbarui (dengan `uuid`)** — kirim `multipart/form-data`, misalnya untuk mengunggah bukti pembayaran (`file`) atau membatalkan pesanan (`status = 5`).\n- `status = 1` mengurangi stok varian.\n- `status = 5` mengembalikan stok dan kuota promo.",
+        "operationId": "saveTransaction",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Transaksi tersimpan. Checkout mengembalikan transaksi beserta `items`; pembaruan mengembalikan transaksi saja.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully created"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/TransactionWithItems"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal, stok tidak cukup, atau alamat/rekening tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": "Error",
+                  "message": "Stok untuk Anker PowerCore 10000 - Hitam tidak mencukupi. Stok tersedia: 3",
+                  "data": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/transactions/{transaction}": {
+      "get": {
+        "tags": ["Transaksi"],
+        "summary": "Detail transaksi",
+        "description": "Detail transaksi milik user berdasarkan **kode transaksi**, lengkap dengan item, alamat, dan rekening pembayaran.",
+        "operationId": "getTransaction",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "transaction",
+            "in": "path",
+            "required": true,
+            "description": "Kode transaksi (`transaction_code`)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ANKER-8KQ2ZP4MXA"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail transaksi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Single data has successfully retrieved"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/TransactionDetail"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/ModelNotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Transaksi"],
+        "summary": "Hapus transaksi",
+        "description": "Menghapus transaksi beserta item dan alamatnya. Kuota promo dikembalikan jika transaksi belum dibatalkan.",
+        "operationId": "deleteTransaction",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "transaction",
+            "in": "path",
+            "required": true,
+            "description": "UUID transaksi (`uuid`), **bukan** kode transaksi",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transaksi dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully deleted"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/Transaction"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/transactions/{uuid}/repeat-order": {
+      "post": {
+        "tags": ["Transaksi"],
+        "summary": "Pesan ulang",
+        "description": "Memasukkan kembali semua item berbayar dari transaksi lama ke keranjang. Barang gratis promo tidak ikut. Ditolak jika jumlah melebihi stok saat ini.",
+        "operationId": "repeatOrder",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "UUID transaksi",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Item dimasukkan ke keranjang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                },
+                "example": {
+                  "status": "Success",
+                  "message": "Data has successfully created",
+                  "data": "Produk berhasil dimasukkan ke keranjang lagi"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Varian sudah dihapus atau stok tidak cukup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": "Error",
+                  "message": "Jumlah produk 'Anker PowerCore 10000' melebihi stok tersedia (3).",
+                  "data": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "Transaksi tidak ditemukan atau tidak memiliki item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": "Error",
+                  "message": "Data not found",
+                  "data": "Transaksi tidak ditemukan"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/export-transactions": {
+      "get": {
+        "tags": ["Transaksi"],
+        "summary": "Export transaksi ke Excel",
+        "description": "Membuat file `.xlsx` berisi item transaksi milik user (admin: semua transaksi) lalu mengembalikan URL unduhannya.",
+        "operationId": "exportTransactions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/TransactionStatus"
+          },
+          {
+            "$ref": "#/components/parameters/StartDate"
+          },
+          {
+            "$ref": "#/components/parameters/EndDate"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File export siap diunduh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ExportFile"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "500": {
+            "description": "Gagal membuat file export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "status": false,
+                  "message": "Internal Error",
+                  "data": "Pesan error dari server"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bills": {
+      "get": {
+        "tags": ["Rekening"],
+        "summary": "Daftar rekening pembayaran",
+        "description": "Rekening tujuan transfer untuk pembayaran pesanan. Rekening utama (`is_main`) selalu di urutan pertama.",
+        "operationId": "listBills",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Cari berdasarkan nomor rekening, nama bank, atau nama pemilik rekening",
+            "schema": {
+              "type": "string"
+            },
+            "example": "BCA"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar rekening",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Bill"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/sellers/{uuid}": {
+      "get": {
+        "tags": ["Seller"],
+        "summary": "Detail seller",
+        "operationId": "getSeller",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "UUID seller",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail seller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Seller"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/ModelNotFound"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Sanctum",
+        "description": "Token dari `POST /auth/login` atau `POST /auth/verify-otp`. Masukkan token saja, tanpa awalan `Bearer`."
+      }
+    },
+    "parameters": {
+      "Search": {
+        "name": "search",
+        "in": "query",
+        "description": "Kata kunci pencarian",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ActiveStatus": {
+        "name": "status",
+        "in": "query",
+        "description": "Filter status (`1` aktif, `0` nonaktif)",
+        "schema": {
+          "type": "string",
+          "enum": ["0", "1"]
+        }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "description": "Nomor halaman",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      },
+      "TransactionStatus": {
+        "name": "status",
+        "in": "query",
+        "description": "Filter status transaksi: `0` Belum Dibayar, `1` Menunggu Konfirmasi, `2` Diproses, `3` Dikirim, `4` Selesai, `5` Dibatalkan",
+        "schema": {
+          "type": "integer",
+          "enum": [0, 1, 2, 3, 4, 5]
+        }
+      },
+      "StartDate": {
+        "name": "startDate",
+        "in": "query",
+        "description": "Tanggal awal (dipakai bersama `endDate`)",
+        "schema": {
+          "type": "string",
+          "format": "date"
+        },
+        "example": "2026-11-01"
+      },
+      "EndDate": {
+        "name": "endDate",
+        "in": "query",
+        "description": "Tanggal akhir (dipakai bersama `startDate`)",
+        "schema": {
+          "type": "string",
+          "format": "date"
+        },
+        "example": "2026-11-30"
+      }
+    },
+    "responses": {
+      "Unauthenticated": {
+        "description": "Token tidak ada atau tidak valid",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SimpleMessage"
+            },
+            "example": {
+              "message": "Unauthenticated."
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Data tidak ditemukan",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "status": "Error",
+              "message": "Data not found",
+              "data": []
+            }
+          }
+        }
+      },
+      "ModelNotFound": {
+        "description": "Data tidak ditemukan",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SimpleMessage"
+            },
+            "example": {
+              "message": "No query results for model."
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Validasi gagal. Semua pesan error digabung dengan koma di `message`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "status": "Error",
+              "message": "The name field is required., The email field must be a valid email address.",
+              "data": []
+            }
+          }
+        }
+      },
+      "AuthValidationError": {
+        "description": "Validasi gagal",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthValidationErrorBody"
+            }
+          }
+        }
+      },
+      "LaravelValidationError": {
+        "description": "Validasi gagal (format bawaan Laravel)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/LaravelValidationErrorBody"
+            }
+          }
+        }
+      },
+      "UserNotFound": {
+        "description": "User dengan email tersebut tidak ditemukan",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthMessage"
+            },
+            "example": {
+              "success": false,
+              "message": "User tidak ditemukan."
+            }
+          }
+        }
+      },
+      "OtpInvalid": {
+        "description": "OTP salah, kadaluarsa, atau belum diminta",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthMessage"
+            },
+            "examples": {
+              "salah": {
+                "summary": "OTP salah",
+                "value": {
+                  "success": false,
+                  "message": "OTP salah."
+                }
+              },
+              "kadaluarsa": {
+                "summary": "OTP kadaluarsa",
+                "value": {
+                  "success": false,
+                  "message": "OTP sudah kadaluarsa. Silakan minta ulang."
+                }
+              },
+              "tidakAda": {
+                "summary": "Tidak ada OTP aktif",
+                "value": {
+                  "success": false,
+                  "message": "Tidak ada OTP aktif. Silakan minta ulang."
+                }
+              }
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Permintaan OTP terlalu sering (jeda 60 detik)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthMessage"
+            },
+            "example": {
+              "success": false,
+              "message": "Tunggu 45 detik sebelum mengirim ulang OTP."
+            }
+          }
+        }
+      },
+      "MailError": {
+        "description": "Gagal mengirim email OTP",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthMessage"
+            },
+            "example": {
+              "success": false,
+              "message": "Gagal mengirim OTP: Connection could not be established with host smtp.example.com"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SuccessEnvelope": {
+        "type": "object",
+        "description": "Envelope standar respons sukses",
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "Success"
+          },
+          "message": {
+            "type": "string",
+            "example": "Data has successfully retrieved"
+          },
+          "data": {
+            "description": "Isi respons, bentuknya berbeda di tiap endpoint"
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Envelope standar respons error",
+        "properties": {
+          "status": {
+            "description": "`\"Error\"`, atau `false` untuk error internal",
+            "example": "Error"
+          },
+          "message": {
+            "type": "string",
+            "example": "Data not found"
+          },
+          "data": {
+            "description": "Biasanya array kosong",
+            "example": []
+          }
+        }
+      },
+      "SimpleMessage": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthMessage": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthValidationErrorBody": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": false
+          },
+          "message": {
+            "type": "string",
+            "example": "Validasi gagal."
+          },
+          "errors": {
+            "$ref": "#/components/schemas/FieldErrors"
+          }
+        }
+      },
+      "LaravelValidationErrorBody": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "The email field is required."
+          },
+          "errors": {
+            "$ref": "#/components/schemas/FieldErrors"
+          }
+        }
+      },
+      "FieldErrors": {
+        "type": "object",
+        "description": "Daftar pesan error per field",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "example": {
+          "email": ["The email field is required."]
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "description": "Format pagination bawaan Laravel",
+        "properties": {
+          "current_page": {
+            "type": "integer",
+            "example": 1
+          },
+          "first_page_url": {
+            "type": "string",
+            "example": "http://127.0.0.1:8000/api/products?page=1"
+          },
+          "from": {
+            "type": "integer",
+            "nullable": true,
+            "example": 1
+          },
+          "last_page": {
+            "type": "integer",
+            "example": 5
+          },
+          "last_page_url": {
+            "type": "string",
+            "example": "http://127.0.0.1:8000/api/products?page=5"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "nullable": true,
+                  "example": "http://127.0.0.1:8000/api/products?page=2"
+                },
+                "label": {
+                  "type": "string",
+                  "example": "2"
+                },
+                "active": {
+                  "type": "boolean",
+                  "example": false
+                }
+              }
+            }
+          },
+          "next_page_url": {
+            "type": "string",
+            "nullable": true,
+            "example": "http://127.0.0.1:8000/api/products?page=2"
+          },
+          "path": {
+            "type": "string",
+            "example": "http://127.0.0.1:8000/api/products"
+          },
+          "per_page": {
+            "type": "integer",
+            "example": 10
+          },
+          "prev_page_url": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "to": {
+            "type": "integer",
+            "nullable": true,
+            "example": 10
+          },
+          "total": {
+            "type": "integer",
+            "example": 48
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["name", "email", "password", "password_confirmation"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 6,
+            "example": "rahasia123"
+          },
+          "password_confirmation": {
+            "type": "string",
+            "format": "password",
+            "minLength": 6,
+            "example": "rahasia123"
+          }
+        }
+      },
+      "VerifyOtpRequest": {
+        "type": "object",
+        "required": ["email", "otp"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "otp": {
+            "type": "string",
+            "description": "6 digit kode OTP dari email",
+            "example": "482913"
+          },
+          "device_token": {
+            "type": "string",
+            "maxLength": 255,
+            "nullable": true,
+            "description": "Token FCM perangkat untuk push notification",
+            "example": "fcm-device-token"
+          }
+        }
+      },
+      "VerifyOtpResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "message": {
+            "type": "string",
+            "example": "Verifikasi berhasil."
+          },
+          "token": {
+            "type": "string",
+            "example": "12|q8Wn3XvKpL0aZrT5yHcB7mE2sD9fG4jU1iO6pA3k"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "EmailRequest": {
+        "type": "object",
+        "required": ["email"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 6,
+            "example": "rahasia123"
+          },
+          "device_token": {
+            "type": "string",
+            "maxLength": 255,
+            "nullable": true,
+            "description": "Token FCM perangkat untuk push notification",
+            "example": "fcm-device-token"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "token": {
+            "type": "string",
+            "example": "12|q8Wn3XvKpL0aZrT5yHcB7mE2sD9fG4jU1iO6pA3k"
+          }
+        }
+      },
+      "LogoutRequest": {
+        "type": "object",
+        "properties": {
+          "device_token": {
+            "type": "string",
+            "maxLength": 255,
+            "nullable": true,
+            "description": "Token FCM perangkat yang akan dilepas dari akun",
+            "example": "fcm-device-token"
+          }
+        }
+      },
+      "CheckOtpRequest": {
+        "type": "object",
+        "required": ["email", "otp"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "otp": {
+            "type": "string",
+            "example": "482913"
+          }
+        }
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "required": ["email", "otp", "password", "password_confirmation"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "otp": {
+            "type": "string",
+            "example": "482913"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 6,
+            "example": "passwordBaru123"
+          },
+          "password_confirmation": {
+            "type": "string",
+            "format": "password",
+            "minLength": 6,
+            "example": "passwordBaru123"
+          }
+        }
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "required": ["current_password", "new_password"],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "format": "password",
+            "example": "rahasia123"
+          },
+          "new_password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 8,
+            "example": "passwordBaru123"
+          }
+        }
+      },
+      "ProfileRequest": {
+        "type": "object",
+        "required": ["name", "email"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 255,
+            "description": "Harus unik (boleh sama dengan email sendiri)",
+            "example": "budi@example.com"
+          },
+          "phone_number": {
+            "type": "string",
+            "maxLength": 15,
+            "example": "081234567890"
+          },
+          "gender": {
+            "type": "string",
+            "enum": ["L", "P"],
+            "description": "`L` laki-laki, `P` perempuan"
+          },
+          "dob": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal lahir",
+            "example": "1998-05-17"
+          },
+          "img": {
+            "type": "string",
+            "format": "binary",
+            "description": "Foto profil (gambar, maks. 2 MB)"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 12
+          },
+          "name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "company": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "phone_number": {
+            "type": "string",
+            "nullable": true,
+            "example": "081234567890"
+          },
+          "gender": {
+            "type": "string",
+            "enum": ["L", "P"],
+            "nullable": true,
+            "example": "L"
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif foto profil",
+            "example": "storage/profile-images/1732090000-avatar.jpg"
+          },
+          "dob": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "example": "1998-05-17"
+          },
+          "email_verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": "2026-11-20T08:20:00.000000Z"
+          },
+          "otp_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:20:00.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "UserWithAddress": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "main_address": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AddressWithRegion"
+                  }
+                ],
+                "nullable": true,
+                "description": "Alamat utama user (null jika belum ada)"
+              }
+            }
+          }
+        ]
+      },
+      "AppVersion": {
+        "type": "object",
+        "properties": {
+          "force_update": {
+            "type": "boolean",
+            "example": true
+          },
+          "latest_version": {
+            "type": "integer",
+            "example": 1
+          },
+          "min_version": {
+            "type": "integer",
+            "example": 1
+          },
+          "play_store_url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://play.google.com/store/apps/details?id=com.anker.app"
+          },
+          "app_store_url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://app.google.com/store/apps/details?id=com.anker.app"
+          }
+        }
+      },
+      "Province": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 35
+          },
+          "nama": {
+            "type": "string",
+            "example": "JAWA TIMUR"
+          }
+        }
+      },
+      "City": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 3578
+          },
+          "province_id": {
+            "type": "integer",
+            "example": 35
+          },
+          "nama": {
+            "type": "string",
+            "example": "KOTA SURABAYA"
+          }
+        }
+      },
+      "District": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 357801
+          },
+          "city_id": {
+            "type": "integer",
+            "example": 3578
+          },
+          "nama": {
+            "type": "string",
+            "example": "Karang Pilang"
+          }
+        }
+      },
+      "AddressRequest": {
+        "type": "object",
+        "required": ["province_id", "city_id", "district_id", "category", "name", "phone_number", "address", "postal_code"],
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Isi untuk **mengubah** alamat yang sudah ada; kosongkan untuk menambah alamat baru"
+          },
+          "province_id": {
+            "type": "integer",
+            "example": 35
+          },
+          "city_id": {
+            "type": "integer",
+            "example": 3578
+          },
+          "district_id": {
+            "type": "integer",
+            "example": 357801
+          },
+          "category": {
+            "type": "string",
+            "enum": ["rumah", "kantor"],
+            "example": "rumah"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Nama penerima",
+            "example": "Budi Santoso"
+          },
+          "phone_number": {
+            "type": "string",
+            "maxLength": 15,
+            "example": "081234567890"
+          },
+          "address": {
+            "type": "string",
+            "example": "Jl. Raya Darmo No. 25"
+          },
+          "postal_code": {
+            "type": "string",
+            "maxLength": 10,
+            "example": "60241"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "example": "Pagar hitam, sebelah minimarket"
+          },
+          "is_main": {
+            "type": "boolean",
+            "description": "Jadikan alamat utama",
+            "example": true
+          }
+        }
+      },
+      "Address": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
+          },
+          "user_id": {
+            "type": "integer",
+            "example": 12
+          },
+          "province_id": {
+            "type": "integer",
+            "example": 35
+          },
+          "city_id": {
+            "type": "integer",
+            "example": 3578
+          },
+          "district_id": {
+            "type": "integer",
+            "example": 357801
+          },
+          "category": {
+            "type": "string",
+            "enum": ["rumah", "kantor"],
+            "example": "rumah"
+          },
+          "name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "phone_number": {
+            "type": "string",
+            "example": "081234567890"
+          },
+          "is_main": {
+            "type": "boolean",
+            "description": "Dari database dikirim sebagai `1`/`0`",
+            "example": true
+          },
+          "address": {
+            "type": "string",
+            "example": "Jl. Raya Darmo No. 25"
+          },
+          "postal_code": {
+            "type": "string",
+            "example": "60241"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "example": "Pagar hitam, sebelah minimarket"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "AddressWithRegion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Address"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "province": {
+                "$ref": "#/components/schemas/Province"
+              },
+              "city": {
+                "$ref": "#/components/schemas/City"
+              },
+              "district": {
+                "$ref": "#/components/schemas/District"
+              }
+            }
+          }
+        ]
+      },
+      "Bill": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+          },
+          "account_number": {
+            "type": "string",
+            "example": "1234567890"
+          },
+          "bank_name": {
+            "type": "string",
+            "example": "BCA"
+          },
+          "account_holder_name": {
+            "type": "string",
+            "example": "PT Anker Indonesia"
+          },
+          "is_main": {
+            "type": "boolean",
+            "description": "Dari database dikirim sebagai `1`/`0`",
+            "example": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "Category": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+          },
+          "name": {
+            "type": "string",
+            "example": "Charger"
+          },
+          "status": {
+            "type": "integer",
+            "enum": [0, 1],
+            "description": "`1` aktif, `0` nonaktif",
+            "example": 1
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif gambar",
+            "example": "storage/category-images/1732090000-charger.png"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "Brand": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
+          },
+          "name": {
+            "type": "string",
+            "example": "Anker"
+          },
+          "status": {
+            "type": "integer",
+            "enum": [0, 1],
+            "description": "`1` aktif, `0` nonaktif",
+            "example": 1
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif gambar",
+            "example": "storage/brand-images/1732090000-anker.png"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "Variant": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "product_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f"
+          },
+          "name": {
+            "type": "string",
+            "example": "Hitam"
+          },
+          "sku": {
+            "type": "string",
+            "example": "A1229-BLK"
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif gambar varian",
+            "example": "storage/variant-images/1732090000-a1229-black.png"
+          },
+          "price": {
+            "type": "integer",
+            "description": "Harga dalam Rupiah",
+            "example": 349000
+          },
+          "discount_price": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Harga coret dalam Rupiah",
+            "example": null
+          },
+          "stock": {
+            "type": "integer",
+            "example": 25
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "VariantWithStock": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Variant"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "total_stock": {
+                "type": "object",
+                "nullable": true,
+                "description": "Ringkasan stok dari riwayat stok masuk dikurangi stok terjual",
+                "additionalProperties": true
+              }
+            }
+          }
+        ]
+      },
+      "Product": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f"
+          },
+          "code": {
+            "type": "string",
+            "example": "A1229"
+          },
+          "name": {
+            "type": "string",
+            "example": "Anker PowerCore 10000"
+          },
+          "category_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+          },
+          "brand_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "example": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif gambar produk",
+            "example": "storage/product-images/1732090000-powercore.png"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "example": "Power bank 10000mAh dengan PowerIQ untuk pengisian cepat."
+          },
+          "status": {
+            "type": "integer",
+            "enum": [0, 1],
+            "description": "`1` aktif, `0` nonaktif",
+            "example": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "ProductListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Product"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "price": {
+                "type": "integer",
+                "description": "Harga varian termurah (Rupiah)",
+                "example": 349000
+              },
+              "variant_count": {
+                "type": "integer",
+                "example": 3
+              },
+              "total_stock": {
+                "type": "integer",
+                "description": "Jumlah stok semua varian",
+                "example": 75
+              },
+              "total_sold": {
+                "type": "integer",
+                "description": "Jumlah pcs terjual",
+                "example": 120
+              },
+              "category": {
+                "$ref": "#/components/schemas/NamedRef"
+              },
+              "brand": {
+                "$ref": "#/components/schemas/NamedRef"
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VariantWithStock"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ProductDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Product"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "brand": {
+                "$ref": "#/components/schemas/Brand"
+              },
+              "category": {
+                "$ref": "#/components/schemas/Category"
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Variant"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ProductPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Pagination"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProductListItem"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "NamedRef": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Banner": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "d4e5f6a7-b8c9-4d0e-1f2a-3b4c5d6e7f8a"
+          },
+          "img": {
+            "type": "string",
+            "description": "Path relatif gambar banner",
+            "example": "storage/banner-images/1732090000-promo-akhir-tahun.jpg"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "Promo": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "e5f6a7b8-c9d0-4e1f-2a3b-4c5d6e7f8a9b"
+          },
+          "name": {
+            "type": "string",
+            "example": "Beli 10 Gratis 1"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "example": "Setiap pembelian 10 pcs PowerCore gratis 1 kabel USB-C."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["qty", "value"],
+            "description": "`qty` = syarat minimal jumlah pcs, `value` = syarat minimal nominal belanja (Rp)",
+            "example": "qty"
+          },
+          "product_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Produk yang harus dibeli"
+          },
+          "min_purchase": {
+            "type": "integer",
+            "description": "Syarat per kelipatan (pcs atau Rupiah sesuai `type`)",
+            "example": 10
+          },
+          "free_variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Varian barang gratis"
+          },
+          "free_quantity": {
+            "type": "integer",
+            "description": "Jumlah pcs gratis per kelipatan",
+            "example": 1
+          },
+          "quota": {
+            "type": "integer",
+            "description": "Maksimal total pcs gratis",
+            "example": 100
+          },
+          "used_quota": {
+            "type": "integer",
+            "example": 12
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": "2026-12-01T00:00:00.000000Z"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": "2026-12-31T23:59:59.000000Z"
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "product": {
+            "$ref": "#/components/schemas/Product"
+          },
+          "free_variant": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Variant"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "product": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "PromoCheckRequest": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/OrderItemRequest"
+            }
+          }
+        }
+      },
+      "OrderItemRequest": {
+        "type": "object",
+        "required": ["variant_uuid", "quantity"],
+        "properties": {
+          "variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 10
+          }
+        }
+      },
+      "Term": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 1
+          },
+          "content": {
+            "type": "string",
+            "description": "Konten dalam format HTML",
+            "example": "<h2>Syarat & Ketentuan</h2><p>Dengan menggunakan aplikasi ini...</p>"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "CartItem": {
+        "type": "object",
+        "description": "Item keranjang yang sudah diformat untuk ditampilkan",
+        "properties": {
+          "itemcart_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "UUID item keranjang (dipakai untuk ubah/hapus). `null` untuk barang gratis.",
+            "example": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e"
+          },
+          "variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "variant_name": {
+            "type": "string",
+            "example": "Hitam"
+          },
+          "variant_sku": {
+            "type": "string",
+            "example": "A1229-BLK"
+          },
+          "quantity": {
+            "type": "integer",
+            "example": 2
+          },
+          "discount_price": {
+            "type": "integer",
+            "nullable": true,
+            "example": null
+          },
+          "price": {
+            "type": "integer",
+            "example": 349000
+          },
+          "product_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f"
+          },
+          "product_name": {
+            "type": "string",
+            "example": "Anker PowerCore 10000"
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "example": "storage/variant-images/1732090000-a1229-black.png"
+          },
+          "stock": {
+            "type": "integer",
+            "example": 25
+          },
+          "is_free": {
+            "type": "boolean",
+            "description": "`true` jika barang gratis dari promo",
+            "example": false
+          },
+          "promo_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "example": null
+          },
+          "promo_name": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "FreeCartItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CartItem"
+          }
+        ],
+        "example": {
+          "itemcart_uuid": null,
+          "variant_uuid": "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f",
+          "variant_name": "1 Meter",
+          "variant_sku": "A8032-1M",
+          "quantity": 1,
+          "discount_price": 0,
+          "price": 0,
+          "product_uuid": "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d",
+          "product_name": "Kabel USB-C PowerLine",
+          "img": "storage/variant-images/1732090000-a8032.png",
+          "stock": 40,
+          "is_free": true,
+          "promo_uuid": "e5f6a7b8-c9d0-4e1f-2a3b-4c5d6e7f8a9b",
+          "promo_name": "Beli 10 Gratis 1"
+        }
+      },
+      "CartItemRequest": {
+        "type": "object",
+        "required": ["variant_uuid"],
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "`itemcart_uuid`. Isi untuk **mengubah** item yang sudah ada di keranjang."
+          },
+          "variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "example": 2
+          }
+        }
+      },
+      "CartItemRecord": {
+        "type": "object",
+        "description": "Data mentah item keranjang",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e"
+          },
+          "cart_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d"
+          },
+          "variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "quantity": {
+            "type": "integer",
+            "example": 2
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "CheckoutRequest": {
+        "type": "object",
+        "required": ["items", "address_uuid", "bill_uuid"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/OrderItemRequest"
+            }
+          },
+          "address_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID alamat pengiriman (dari `GET /addresses`)",
+            "example": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
+          },
+          "bill_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID rekening tujuan pembayaran (dari `GET /bills`)",
+            "example": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Catatan untuk penjual",
+            "example": "Tolong dibungkus bubble wrap"
+          }
+        }
+      },
+      "TransactionUpdateRequest": {
+        "type": "object",
+        "required": ["uuid"],
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID transaksi yang diperbarui"
+          },
+          "status": {
+            "type": "integer",
+            "enum": [0, 1, 2, 3, 4, 5],
+            "description": "`1` Menunggu Konfirmasi (setelah upload bukti bayar), `5` Dibatalkan"
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Bukti pembayaran (jpg, jpeg, png, pdf)"
+          },
+          "note": {
+            "type": "string",
+            "description": "Catatan untuk penjual"
+          },
+          "note_transaction": {
+            "type": "string",
+            "description": "Catatan transaksi"
+          }
+        }
+      },
+      "Transaction": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "f6a7b8c9-d0e1-4f2a-3b4c-5d6e7f8a9b0c"
+          },
+          "transaction_code": {
+            "type": "string",
+            "example": "ANKER-8KQ2ZP4MXA"
+          },
+          "user_id": {
+            "type": "string",
+            "example": "12"
+          },
+          "resi": {
+            "type": "string",
+            "nullable": true,
+            "description": "Nomor resi pengiriman",
+            "example": null
+          },
+          "completed_by": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "deleted_by": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "total_price": {
+            "type": "integer",
+            "description": "Total harga barang (Rupiah)",
+            "example": 698000
+          },
+          "admin_fee": {
+            "type": "integer",
+            "example": 0
+          },
+          "grand_total": {
+            "type": "integer",
+            "description": "Total yang harus dibayar (Rupiah)",
+            "example": 698000
+          },
+          "status": {
+            "$ref": "#/components/schemas/TransactionStatus"
+          },
+          "unpaid_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "paid_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "processing_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "shipping_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "expired_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "example": "Tolong dibungkus bubble wrap"
+          },
+          "note_transaction": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "file": {
+            "type": "string",
+            "nullable": true,
+            "description": "Path relatif bukti pembayaran",
+            "example": "storage/transaction-files/1732090000-bukti.jpg"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          }
+        }
+      },
+      "TransactionStatus": {
+        "type": "integer",
+        "enum": [0, 1, 2, 3, 4, 5],
+        "description": "`0` Belum Dibayar, `1` Menunggu Konfirmasi, `2` Pesanan Diproses, `3` Pesanan Dikirim, `4` Pesanan Selesai, `5` Dibatalkan",
+        "example": 0
+      },
+      "TransactionItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 301
+          },
+          "transaction_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "f6a7b8c9-d0e1-4f2a-3b4c-5d6e7f8a9b0c"
+          },
+          "variant_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "example": "3c1e2d4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+          },
+          "promo_uuid": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "Terisi jika item adalah barang gratis promo",
+            "example": null
+          },
+          "product_name": {
+            "type": "string",
+            "example": "Anker PowerCore 10000"
+          },
+          "variant_name": {
+            "type": "string",
+            "example": "Hitam"
+          },
+          "img": {
+            "type": "string",
+            "example": "storage/variant-images/1732090000-a1229-black.png"
+          },
+          "quantity": {
+            "type": "integer",
+            "example": 2
+          },
+          "price": {
+            "type": "integer",
+            "description": "Harga satuan saat checkout (0 untuk barang gratis)",
+            "example": 349000
+          },
+          "is_free": {
+            "type": "boolean",
+            "example": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      },
+      "TransactionItemWithVariant": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TransactionItem"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "variant": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Variant"
+                  }
+                ],
+                "nullable": true
+              }
+            }
+          }
+        ]
+      },
+      "TransactionAddress": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AddressWithRegion"
+          },
+          {
+            "type": "object",
+            "description": "Salinan alamat pengiriman pada saat checkout",
+            "properties": {
+              "transaction_uuid": {
+                "type": "string",
+                "format": "uuid",
+                "example": "f6a7b8c9-d0e1-4f2a-3b4c-5d6e7f8a9b0c"
+              }
+            }
+          }
+        ]
+      },
+      "TransactionBill": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Bill"
+          },
+          {
+            "type": "object",
+            "description": "Salinan rekening pembayaran pada saat checkout",
+            "properties": {
+              "transaction_uuid": {
+                "type": "string",
+                "format": "uuid",
+                "example": "f6a7b8c9-d0e1-4f2a-3b4c-5d6e7f8a9b0c"
+              }
+            }
+          }
+        ]
+      },
+      "TransactionWithItems": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Transaction"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionItem"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "TransactionDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Transaction"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "user": {
+                "$ref": "#/components/schemas/User"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionItemWithVariant"
+                }
+              },
+              "address": {
+                "$ref": "#/components/schemas/TransactionAddress"
+              },
+              "bill": {
+                "$ref": "#/components/schemas/TransactionBill"
+              }
+            }
+          }
+        ]
+      },
+      "TransactionPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Pagination"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionDetail"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ExportFile": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "example": "pesanan_20261201_101500.xlsx"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "example": "http://127.0.0.1:8000/storage/exports/pesanan_20261201_101500.xlsx"
+          }
+        }
+      },
+      "Seller": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "0e1f2a3b-4c5d-4e6f-8a7b-8c9d0e1f2a3b"
+          },
+          "user_id": {
+            "type": "integer",
+            "example": 7
+          },
+          "id_card_number": {
+            "type": "string",
+            "description": "Nomor KTP",
+            "example": "3578010101900001"
+          },
+          "id_card_img": {
+            "type": "string",
+            "description": "Path relatif foto KTP",
+            "example": "storage/id-card-images/1732090000-ktp.jpg"
+          },
+          "id_card_name": {
+            "type": "string",
+            "description": "Nama sesuai KTP",
+            "example": "Siti Rahma"
+          },
+          "seller_name": {
+            "type": "string",
+            "example": "Toko Elektronik Rahma"
+          },
+          "seller_phone": {
+            "type": "string",
+            "example": "081298765432"
+          },
+          "img": {
+            "type": "string",
+            "nullable": true,
+            "example": "storage/seller-images/1732090000-logo.png"
+          },
+          "province_id": {
+            "type": "integer",
+            "example": 35
+          },
+          "city_id": {
+            "type": "integer",
+            "example": 3578
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "example": null
+          },
+          "status": {
+            "type": "integer",
+            "enum": [0, 1, 2],
+            "description": "Status verifikasi seller",
+            "example": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-20T08:15:30.000000Z"
+          }
+        }
+      }
+    }
+  }
+}

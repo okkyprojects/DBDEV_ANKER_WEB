@@ -31,6 +31,9 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
+// Dokumentasi API (Swagger UI) — spesifikasi OpenAPI ada di public/swagger.json
+Route::view('/docs', 'api-docs')->name('api.docs');
+
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
 });
