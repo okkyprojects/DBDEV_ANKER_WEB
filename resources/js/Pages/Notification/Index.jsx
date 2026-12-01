@@ -15,7 +15,7 @@ export default function Index({ data }) {
         title: "",
         body: "",
         target: "all",
-        inactive_days: "30",
+        days: "30",
     });
 
     const handleSubmit = (e) => {
@@ -30,7 +30,7 @@ export default function Index({ data }) {
             onSuccess: (page) => {
                 const result = page.props.data?.result;
                 toast.success(
-                    `Notifikasi terkirim ke ${result?.success ?? 0} dari ${result?.total ?? 0} perangkat`
+                    `Notifikasi dikirim ke ${result?.recipients ?? 0} user (push terkirim ke ${result?.success ?? 0} dari ${result?.total ?? 0} perangkat)`
                 );
                 reset("title", "body");
             },
@@ -49,7 +49,13 @@ export default function Index({ data }) {
                 <p className="text-base sm:text-2xl font-semibold">
                     Notifikasi
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                    <div className="bg-white rounded-xl py-3 px-5">
+                        <p className="text-sm text-neutral-500">Total User</p>
+                        <p className="text-xl font-semibold">
+                            {data?.summary?.total_recipient ?? 0}
+                        </p>
+                    </div>
                     <div className="bg-white rounded-xl py-3 px-5">
                         <p className="text-sm text-neutral-500">
                             Perangkat Terdaftar
@@ -123,6 +129,7 @@ export default function Index({ data }) {
                                 }
                             >
                                 <option value="all">Semua User</option>
+                                <option value="active">User Aktif</option>
                                 <option value="inactive">User Tidak Aktif</option>
                             </select>
                             {errors.target && (
@@ -132,25 +139,27 @@ export default function Index({ data }) {
                             )}
                         </div>
 
-                        {/* Inactive Days */}
-                        {form.target === "inactive" && (
+                        {/* Periode aktif / tidak aktif */}
+                        {form.target !== "all" && (
                             <div className="flex flex-col gap-2">
                                 <label className="text-sm">
-                                    Tidak Ada Transaksi Selama (Hari)
+                                    {form.target === "active"
+                                        ? "Ada Transaksi dalam (Hari) Terakhir"
+                                        : "Tidak Ada Transaksi Selama (Hari)"}
                                 </label>
                                 <input
                                     type="number"
                                     min="1"
                                     required
                                     className="w-full rounded-xl text-sm border border-neutral-300 focus:border-primary-600 focus:ring-0 focus:outline-none placeholder:text-neutral-300 py-2 px-3"
-                                    value={form.inactive_days}
+                                    value={form.days}
                                     onChange={(e) =>
-                                        setData("inactive_days", e.target.value)
+                                        setData("days", e.target.value)
                                     }
                                 />
-                                {errors.inactive_days && (
+                                {errors.days && (
                                     <span className="text-xs text-red-500">
-                                        {errors.inactive_days}
+                                        {errors.days}
                                     </span>
                                 )}
                             </div>

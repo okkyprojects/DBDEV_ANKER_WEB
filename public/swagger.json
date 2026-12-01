@@ -77,6 +77,10 @@
       "description": "Rekening tujuan pembayaran"
     },
     {
+      "name": "Notifikasi",
+      "description": "Inbox notifikasi user: daftar, jumlah belum dibaca, dan tandai sudah dibaca"
+    },
+    {
       "name": "Seller",
       "description": "Profil seller"
     }
@@ -2124,6 +2128,221 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "tags": ["Notifikasi"],
+        "summary": "Daftar notifikasi",
+        "description": "Notifikasi milik user yang sedang login, urut dari yang terbaru, **10 data per halaman**.",
+        "operationId": "listNotifications",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "is_read",
+            "in": "query",
+            "description": "Filter status baca: `0` belum dibaca, `1` sudah dibaca",
+            "schema": {
+              "type": "integer",
+              "enum": [0, 1]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Filter jenis notifikasi",
+            "schema": {
+              "$ref": "#/components/schemas/NotificationType"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar notifikasi (paginated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/UserNotificationPage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/notifications/unread-count": {
+      "get": {
+        "tags": ["Notifikasi"],
+        "summary": "Jumlah notifikasi belum dibaca",
+        "description": "Dipakai untuk badge angka di ikon notifikasi.",
+        "operationId": "countUnreadNotifications",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jumlah notifikasi belum dibaca",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "unread": {
+                              "type": "integer",
+                              "example": 3
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/notifications/read-all": {
+      "post": {
+        "tags": ["Notifikasi"],
+        "summary": "Tandai semua sudah dibaca",
+        "description": "Mengubah semua notifikasi user yang belum dibaca menjadi `is_read = 1`. `updated` berisi jumlah notifikasi yang berubah.",
+        "operationId": "readAllNotifications",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semua notifikasi ditandai sudah dibaca",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully edited"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "updated": {
+                              "type": "integer",
+                              "example": 3
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/notifications/{uuid}/read": {
+      "post": {
+        "tags": ["Notifikasi"],
+        "summary": "Tandai satu notifikasi sudah dibaca",
+        "description": "Dipanggil saat user membuka notifikasi. UUID juga dikirim di payload push FCM sebagai `notification_uuid`.",
+        "operationId": "readNotification",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "required": true,
+            "description": "UUID notifikasi",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifikasi ditandai sudah dibaca",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "example": "Data has successfully edited"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/UserNotification"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -4188,6 +4407,84 @@
             "example": "http://127.0.0.1:8000/storage/exports/pesanan_20261201_101500.xlsx"
           }
         }
+      },
+      "NotificationType": {
+        "type": "string",
+        "enum": ["general", "active_user", "inactive_user", "promo"],
+        "description": "`general` dikirim ke semua user, `active_user` ke user aktif, `inactive_user` ke user tidak aktif, `promo` dari menu promo",
+        "example": "general"
+      },
+      "UserNotification": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "format": "uuid",
+            "example": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+          },
+          "user_id": {
+            "type": "integer",
+            "example": 12
+          },
+          "title": {
+            "type": "string",
+            "example": "Promo Akhir Tahun!"
+          },
+          "body": {
+            "type": "string",
+            "example": "Diskon hingga 30% untuk semua produk charger. Jangan sampai kehabisan!"
+          },
+          "type": {
+            "$ref": "#/components/schemas/NotificationType"
+          },
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "description": "Data tambahan, mis. `promo_uuid` untuk notifikasi promo",
+            "additionalProperties": true,
+            "example": null
+          },
+          "is_read": {
+            "type": "integer",
+            "enum": [0, 1],
+            "description": "`0` belum dibaca, `1` sudah dibaca",
+            "example": 0
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "example": null
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-01T09:00:00.000000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-01T09:00:00.000000Z"
+          }
+        }
+      },
+      "UserNotificationPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Pagination"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserNotification"
+                }
+              }
+            }
+          }
+        ]
       },
       "Seller": {
         "type": "object",

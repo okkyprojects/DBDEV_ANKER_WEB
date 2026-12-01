@@ -9,6 +9,7 @@ use App\Http\Controllers\API\BrandController;
 use App\Http\Controllers\API\CartController;
 use App\Http\Controllers\API\CategoryController;
 use App\Http\Controllers\API\LocationController;
+use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\PasswordController;
 use App\Http\Controllers\API\ProductController;
 use App\Http\Controllers\API\ProfilController;
@@ -75,4 +76,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/sellers/{id}', [SellerController::class, 'show']);
     Route::get('/bills', [BillController::class, 'index']);
     Route::post('/transactions/{uuid}/repeat-order', [TransactionController::class, 'repeat_order']);
+
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::get('/notifications/unread-count', [NotificationController::class, 'unreadCount']);
+    Route::post('/notifications/read-all', [NotificationController::class, 'readAll']);
+    Route::post('/notifications/{uuid}/read', [NotificationController::class, 'read']);
 });

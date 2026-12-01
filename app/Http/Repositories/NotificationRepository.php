@@ -3,26 +3,41 @@
 namespace App\Http\Repositories;
 
 use App\Models\DeviceToken;
+use App\Models\User;
+use App\Models\UserNotification;
 use App\Traits\Response;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response as HttpResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class NotificationRepository
 {
+    public const TARGETS = [
+        'all' => 'general',
+        'active' => 'active_user',
+        'inactive' => 'inactive_user',
+    ];
+
     private $response;
     private $deviceToken;
+    private $user;
+    private $userNotification;
 
-    public function __construct(Response $response, DeviceToken $deviceToken)
+    public function __construct(Response $response, DeviceToken $deviceToken, User $user, UserNotification $userNotification)
     {
         $this->response = $response;
         $this->deviceToken = $deviceToken;
+        $this->user = $user;
+        $this->userNotification = $userNotification;
     }
 
     private function validate(): array
@@ -30,14 +45,15 @@ class NotificationRepository
         return [
             'title' => 'required|string|max:255',
             'body' => 'required|string|max:1000',
-            'target' => 'required|in:all,inactive',
-            'inactive_days' => 'required_if:target,inactive|nullable|integer|min:1',
+            'target' => 'required|in:' . implode(',', array_keys(self::TARGETS)),
+            'days' => 'required_unless:target,all|nullable|integer|min:1',
         ];
     }
 
     public function summary()
     {
         return [
+            'total_recipient' => $this->recipients()->count(),
             'total_device' => $this->deviceToken->count(),
             'total_user' => $this->deviceToken->distinct('user_id')->count('user_id'),
         ];
@@ -50,34 +66,112 @@ class NotificationRepository
             throw ValidationException::withMessages($validator->errors()->toArray());
         }
 
-        $query = $this->deviceToken->query();
+        $target = $request->input('target');
+        $users = $this->recipients($target, (int) $request->input('days'));
 
-        // User inaktif = tidak melakukan transaksi selama X hari terakhir
-        if ($request->input('target') === 'inactive') {
-            $since = Carbon::now()->subDays((int) $request->input('inactive_days'));
-            $query->whereNotIn('user_id', function ($q) use ($since) {
-                $q->select('user_id')
-                    ->from('transactions')
-                    ->whereNotNull('user_id')
-                    ->where('created_at', '>=', $since);
-            });
-        }
-
-        $tokens = $query->pluck('device_token')->all();
-
-        return $this->send($tokens, $request->input('title'), $request->input('body'), [
-            'type' => $request->input('target') === 'inactive' ? 'inactive_user' : 'general',
+        return $this->broadcast($users, $request->input('title'), $request->input('body'), [
+            'type' => self::TARGETS[$target],
         ]);
     }
 
     public function send_to_all($title, $body, array $data = [])
     {
-        $tokens = $this->deviceToken->pluck('device_token')->all();
-
-        return $this->send($tokens, $title, $body, $data);
+        return $this->broadcast($this->recipients(), $title, $body, $data);
     }
 
-    public function send(array $tokens, $title, $body, array $data = [])
+    /**
+     * Penerima notifikasi (semua user kecuali admin).
+     *
+     * - all      : semua user
+     * - active   : user yang bertransaksi dalam X hari terakhir
+     * - inactive : user yang tidak bertransaksi selama X hari terakhir
+     */
+    public function recipients(string $target = 'all', ?int $days = null): Builder
+    {
+        $query = $this->user->newQuery()->whereDoesntHave('roles', function ($q) {
+            $q->where('name', 'admin');
+        });
+
+        if ($target === 'all') {
+            return $query;
+        }
+
+        $since = Carbon::now()->subDays($days ?: 30);
+        $activeUserIds = function ($q) use ($since) {
+            $q->select('user_id')
+                ->from('transactions')
+                ->whereNotNull('user_id')
+                ->where('created_at', '>=', $since);
+        };
+
+        return $target === 'active'
+            ? $query->whereIn('id', $activeUserIds)
+            : $query->whereNotIn('id', $activeUserIds);
+    }
+
+    /**
+     * Simpan notifikasi ke inbox masing-masing user, lalu kirim push ke perangkat mereka.
+     */
+    public function broadcast(Builder $users, $title, $body, array $data = [])
+    {
+        $type = $data['type'] ?? 'general';
+        $extra = Arr::except($data, 'type');
+        $userIds = $users->pluck('id')->all();
+
+        $devices = collect(array_chunk($userIds, 1000))->flatMap(function ($chunk) {
+            return $this->deviceToken->whereIn('user_id', $chunk)->get(['user_id', 'device_token']);
+        });
+
+        // Cek kredensial Firebase sebelum menyimpan, supaya notifikasi tidak tersimpan ganda saat admin mengirim ulang
+        if ($devices->isNotEmpty()) {
+            $this->accessToken();
+        }
+
+        $now = Carbon::now();
+        $notificationUuids = [];
+
+        foreach (array_chunk($userIds, 500) as $chunk) {
+            $rows = [];
+            foreach ($chunk as $userId) {
+                $uuid = (string) Str::uuid();
+                $notificationUuids[$userId] = $uuid;
+                $rows[] = [
+                    'uuid' => $uuid,
+                    'user_id' => $userId,
+                    'title' => $title,
+                    'body' => $body,
+                    'type' => $type,
+                    'data' => empty($extra) ? null : json_encode($extra),
+                    'is_read' => false,
+                    'read_at' => null,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+            $this->userNotification->insert($rows);
+        }
+
+        // Sertakan uuid notifikasi milik user di payload push, agar aplikasi bisa menandainya sudah dibaca
+        $tokenData = $devices->mapWithKeys(function ($device) use ($notificationUuids) {
+            return [$device->device_token => ['notification_uuid' => $notificationUuids[$device->user_id] ?? '']];
+        })->all();
+
+        $result = $this->send(
+            $devices->pluck('device_token')->all(),
+            $title,
+            $body,
+            array_merge(['type' => $type], $extra),
+            $tokenData
+        );
+        $result['recipients'] = count($userIds);
+
+        return $result;
+    }
+
+    /**
+     * @param array $tokenData data tambahan per token, mis. [token => ['notification_uuid' => ...]]
+     */
+    public function send(array $tokens, $title, $body, array $data = [], array $tokenData = [])
     {
         $result = [
             'total' => count($tokens),
@@ -95,11 +189,12 @@ class NotificationRepository
 
         // FCM HTTP v1 hanya menerima 1 token per request, jadi dikirim paralel per 100 token
         foreach (array_chunk($tokens, 100) as $chunk) {
-            $responses = Http::pool(function (Pool $pool) use ($chunk, $url, $accessToken, $title, $body, $data) {
+            $responses = Http::pool(function (Pool $pool) use ($chunk, $url, $accessToken, $title, $body, $data, $tokenData) {
                 foreach ($chunk as $token) {
+                    $payload = array_merge($data, $tokenData[$token] ?? []);
                     $pool->as($token)
                         ->withToken($accessToken)
-                        ->post($url, ['message' => $this->message($token, $title, $body, $data)]);
+                        ->post($url, ['message' => $this->message($token, $title, $body, $payload)]);
                 }
             });
 

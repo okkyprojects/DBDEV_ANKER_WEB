@@ -69,6 +69,10 @@ class User extends Authenticatable
         return $this->hasOne(Address::class)->where('is_main', true)
             ->with(['province', 'city', 'district']);
     }
+    public function user_notifications()
+    {
+        return $this->hasMany(UserNotification::class);
+    }
     public function device_tokens()
     {
         return $this->hasMany(DeviceToken::class);

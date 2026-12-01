@@ -71,7 +71,7 @@ export default function Index({ data }) {
                     onSuccess: (page) => {
                         const result = page.props.data?.result;
                         toast.success(
-                            `Notifikasi terkirim ke ${result?.success ?? 0} dari ${result?.total ?? 0} perangkat`
+                            `Notifikasi dikirim ke ${result?.recipients ?? 0} user (push terkirim ke ${result?.success ?? 0} dari ${result?.total ?? 0} perangkat)`
                         );
                     },
                     onError: (errors) => {
