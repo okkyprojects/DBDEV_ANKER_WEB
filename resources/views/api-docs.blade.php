@@ -163,7 +163,7 @@
                     <span class="docs-brand__subtitle">Dokumentasi REST API (OpenAPI 3)</span>
                 </div>
             </div>
-            <a class="docs-header__link" href="{{ asset('swagger.json') }}" download>Unduh swagger.json</a>
+            <a class="docs-header__link" href="{{ route('api.docs.spec') }}" download="swagger.json">Unduh swagger.json</a>
         </div>
     </header>
 
@@ -172,7 +172,7 @@
     <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
     <script>
         (function () {
-            const specUrl = @json(asset('swagger.json'));
+            const specUrl = @json(route('api.docs.spec'));
             const apiUrl = @json(url('/api'));
             const container = document.getElementById('swagger-ui');
 

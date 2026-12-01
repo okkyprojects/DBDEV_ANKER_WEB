@@ -8,6 +8,7 @@ use App\Http\Controllers\API\BillController;
 use App\Http\Controllers\API\BrandController;
 use App\Http\Controllers\API\CartController;
 use App\Http\Controllers\API\CategoryController;
+use App\Http\Controllers\API\DocsController;
 use App\Http\Controllers\API\LocationController;
 use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\PasswordController;
@@ -32,8 +33,9 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-// Dokumentasi API (Swagger UI) — spesifikasi OpenAPI ada di public/swagger.json
-Route::view('/docs', 'api-docs')->name('api.docs');
+// Dokumentasi API (Swagger UI) — spesifikasi OpenAPI ada di resources/docs/swagger.json
+Route::get('/docs', [DocsController::class, 'index'])->name('api.docs');
+Route::get('/docs/swagger.json', [DocsController::class, 'spec'])->name('api.docs.spec');
 
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
